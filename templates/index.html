@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Power BI Assistant</title>
+
+  <link rel="stylesheet" href="/static/style.css">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+</head>
+
+<body>
+<div class="app-shell">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">📊</div>
+      <div>
+        <div class="brand-title">Power BI Assistant</div>
+        <div class="brand-subtitle">Guide & analyse descriptive des visualisations</div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="toggle" title="Active l’analyse basée sur le CSV">
+        <input type="checkbox" id="useCsv">
+        <span>Utiliser données Power BI (CSV)</span>
+      </label>
+
+      <div class="upload-area">
+        <input type="file" id="csvFile" accept=".csv">
+        <button class="btn-ghost" id="uploadBtn" title="Uploader CSV">⬆️</button>
+
+        <select id="fileSelect" title="Choisir le CSV à analyser">
+          <option value="">— Choisir un CSV —</option>
+        </select>
+      </div>
+
+      <button class="btn-ghost" id="clearBtn" title="Effacer l'historique">🧹</button>
+    </div>
+  </header>
+
+  <main class="chat-card">
+    <section id="chatBox" class="chatBox"></section>
+
+    <section class="suggestions">
+      <div class="suggestions-title">Suggestions</div>
+      <div class="chips">
+        <button class="chip">C’est quoi Power BI Desktop vs Service ?</button>
+        <button class="chip">Explique Power Query simplement</button>
+        <button class="chip">Comment créer une relation entre deux tables ?</button>
+        <button class="chip">Explique une mesure DAX (SUM, AVERAGE, COUNT)</button>
+        <button class="chip">Analyse descriptive du visuel à partir du CSV</button>
+        <button class="chip">C’est quoi un KPI dans Power BI ?</button>
+      </div>
+    </section>
+
+    <section class="composer">
+      <input id="userInput" type="text" placeholder="Posez votre question sur Power BI…" autocomplete="off">
+      <button id="sendBtn" class="btn-primary">Envoyer</button>
+    </section>
+
+    <div class="footer-hint">
+      Astuce : exporte un visuel Power BI en CSV → upload → sélectionne le fichier → coche “Utiliser données Power BI (CSV)”.
+    </div>
+  </main>
+</div>
+
+<script>
+  const chatBox = document.getElementById("chatBox");
+  const userInput = document.getElementById("userInput");
+  const sendBtn = document.getElementById("sendBtn");
+  const useCsv = document.getElementById("useCsv");
+  const clearBtn = document.getElementById("clearBtn");
+
+  const csvFile = document.getElementById("csvFile");
+  const uploadBtn = document.getElementById("uploadBtn");
+  const fileSelect = document.getElementById("fileSelect");
+
+  const STORAGE_KEY = "pbi_chat_history_v2";
+
+  function escapeHtml(text) {
+    return (text || "")
+      .replaceAll("&","&amp;")
+      .replaceAll("<","&lt;")
+      .replaceAll(">","&gt;");
+  }
+
+  function renderMessage(role, text, loading=false) {
+    const row = document.createElement("div");
+    row.className = role === "user" ? "row row-user" : "row row-bot";
+
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    avatar.textContent = role === "user" ? "🧑" : "🤖";
+
+    const bubble = document.createElement("div");
+    bubble.className = role === "user" ? "bubble bubble-user" : "bubble bubble-bot";
+
+    if (loading) {
+      bubble.innerHTML = `
+        <div class="loading">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="loading-text">Assistant réfléchit…</span>
+        </div>`;
+    } else {
+      bubble.innerHTML = `<div class="text">${escapeHtml(text).replaceAll("\n","<br>")}</div>`;
+    }
+
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    chatBox.appendChild(row);
+    chatBox.scrollTop = chatBox.scrollHeight;
+    return bubble;
+  }
+
+  function saveHistory(history) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+  }
+
+  function loadHistory() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+    catch { return []; }
+  }
+
+  function replayHistory() {
+    const history = loadHistory();
+    chatBox.innerHTML = "";
+    if (history.length === 0) {
+      renderMessage("bot","Bonjour 👋 Pose une question Power BI. Si tu veux analyser un visuel, upload un CSV et coche l’option.");
+      return;
+    }
+    history.forEach(m => renderMessage(m.role, m.text));
+  }
+
+  async function refreshFiles() {
+    const res = await fetch("/files");
+    const data = await res.json();
+    fileSelect.innerHTML = `<option value="">— Choisir un CSV —</option>`;
+    (data.files || []).forEach(f => {
+      const opt = document.createElement("option");
+      opt.value = f;
+      opt.textContent = f;
+      fileSelect.appendChild(opt);
+    });
+  }
+
+  uploadBtn.addEventListener("click", async () => {
+    if (!csvFile.files.length) {
+      alert("Choisis un fichier CSV");
+      return;
+    }
+    const form = new FormData();
+    form.append("file", csvFile.files[0]);
+
+    const res = await fetch("/upload", { method:"POST", body: form });
+    const data = await res.json();
+
+    if (!data.ok) {
+      alert(data.error || "Erreur upload");
+      return;
+    }
+    await refreshFiles();
+    fileSelect.value = data.filename;
+    alert("CSV uploadé ✅");
+    userInput.focus();
+  });
+
+  async function sendMessage(text) {
+    const msg = (text || "").trim();
+    if (!msg) return;
+
+    const history = loadHistory();
+    renderMessage("user", msg);
+    history.push({ role:"user", text: msg });
+    saveHistory(history);
+
+    userInput.value = "";
+    userInput.focus();
+
+    const loader = renderMessage("bot","",true);
+
+    try {
+      const res = await fetch("/chat", {
+        method:"POST",
+        headers:{ "Content-Type":"application/json" },
+        body: JSON.stringify({
+          message: msg,
+          use_csv: useCsv.checked,
+          file_name: fileSelect.value
+        })
+      });
+
+      const data = await res.json();
+      const botText = data.response || "Aucune réponse.";
+
+      loader.innerHTML = `<div class="text">${escapeHtml(botText).replaceAll("\n","<br>")}</div>`;
+
+      history.push({ role:"bot", text: botText });
+      saveHistory(history);
+      userInput.focus();
+    } catch {
+      loader.innerHTML = `<div class="text">Erreur réseau / serveur. Vérifie que python app.py est lancé.</div>`;
+      history.push({ role:"bot", text: "Erreur réseau / serveur." });
+      saveHistory(history);
+    }
+  }
+
+  sendBtn.addEventListener("click", () => sendMessage(userInput.value));
+  userInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") sendMessage(userInput.value);
+  });
+
+  document.querySelectorAll(".chip").forEach(btn => {
+    btn.addEventListener("click", () => sendMessage(btn.textContent));
+  });
+
+  clearBtn.addEventListener("click", () => {
+    localStorage.removeItem(STORAGE_KEY);
+    replayHistory();
+    userInput.focus();
+  });
+
+  window.addEventListener("load", async () => {
+    replayHistory();
+    await refreshFiles();
+    userInput.focus();
+  });
+</script>
+
+</body>
+</html>
